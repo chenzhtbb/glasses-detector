@@ -1,41 +1,21 @@
 import os
 
-import gunicorn.app.base
+import uvicorn
 
-from app import app
+from app import app as fastapi_app
 
 DEFAULT_PORT = 8200
 
 
-class StandaloneApplication(gunicorn.app.base.BaseApplication):
-    def __init__(self, app, options=None):
-        self.options = options or {}
-        self.application = app
-        super().__init__()
-
-    def load_config(self):
-        for key, value in self.options.items():
-            self.cfg.set(key.lower(), value)
-
-    def load(self):
-        return self.application
-
-
 def main():
-    workers = int(os.environ.get('WORKERS', max(1, os.cpu_count() or 1)))
+    # 本服务使用 GPU (CUDA) 推理, 不能使用 gunicorn 多进程:
+    # gunicorn 通过 fork 创建 worker, 而 master 进程 import app 时已初始化 CUDA,
+    # fork 后的子进程无法再使用 CUDA ("Cannot re-initialize CUDA in forked subprocess")。
+    # uvicorn 单进程不 fork, CUDA 无此限制;
+    # 并发由 uvicorn 内部线程池承担 (FastAPI 的 def 端点自动在线程池中执行)。
     host = os.environ.get('HOST', '0.0.0.0')
     port = int(os.environ.get('PORT', DEFAULT_PORT))
-    StandaloneApplication(
-        app,
-        {
-            'bind': f'{host}:{port}',
-            'workers': workers,
-            'worker_class': 'uvicorn.workers.UvicornWorker',
-            'accesslog': None,
-            'errorlog': '-',
-            'loglevel': 'error',
-        },
-    ).run()
+    uvicorn.run(fastapi_app, host=host, port=port, access_log=False, log_level='error')
 
 
 if __name__ == '__main__':
